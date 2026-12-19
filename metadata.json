@@ -1,0 +1,6 @@
+{
+  "name": "OpenDock",
+  "description": "Universal multi-website launcher for students & professionals, crafted by Qubits. Save portals with custom logos, fast search, local persistence, and an in-app browser viewer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

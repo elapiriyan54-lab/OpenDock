@@ -1,0 +1,122 @@
+name: Build & Release OpenDock APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Test, Build APK & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Prepare debug keystore (if missing on CI runner)
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=OpenDock Debug,OU=Qubits,O=Qubits,L=Kilinochchi,ST=Northern,C=LK"
+          fi
+
+      - name: Run unit & Robolectric QA tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Build signed Release APK (when secrets exist) or Debug APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-apk
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Building signed release APK..."
+            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            export KEYSTORE_PATH="$PWD/my-upload-key.jks"
+            ./gradlew :app:assembleRelease --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk dist-apk/OpenDock-v1.0.0-release.apk
+            echo "APK_PATH=dist-apk/OpenDock-v1.0.0-release.apk" >> "$GITHUB_ENV"
+            echo "BUILD_TYPE=Release (Signed)" >> "$GITHUB_ENV"
+          else
+            echo "Release signing secrets not configured — building installable debug APK..."
+            ./gradlew :app:assembleDebug --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk dist-apk/OpenDock-v1.0.0-debug.apk
+            echo "APK_PATH=dist-apk/OpenDock-v1.0.0-debug.apk" >> "$GITHUB_ENV"
+            echo "BUILD_TYPE=Debug" >> "$GITHUB_ENV"
+          fi
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f my-upload-key.jks
+
+      - name: Upload APK as build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenDock-APK
+          path: dist-apk/*.apk
+          if-no-files-found: error
+
+      - name: Determine release tag
+        id: release_tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v1.0.0-build-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_tag.outputs.tag }}
+          name: "OpenDock ${{ steps.release_tag.outputs.tag }}"
+          make_latest: "true"
+          draft: false
+          prerelease: false
+          body: |
+            ## OpenDock by Qubits
+            **Universal Multi-Website Launcher for Students & Professionals**
+
+            - **Build Type:** ${{ env.BUILD_TYPE }}
+            - **Package ID:** `com.qubits.opendock`
+            - **Version:** `1.0.0`
+
+            ### Quick Install
+            1. Download the `.apk` file attached below on your Android device.
+            2. Open the downloaded file (allow **Install unknown apps** if prompted).
+            3. Tap **Install** and launch **OpenDock**.
+
+            ---
+            *Crafted by Qubits — Software & Hardware Solutions | Founder: Mariyaseelan Ezhappiriyan*
+            [qubit.gt.tc](https://qubit.gt.tc) · [qubit.lanka.it@gmail.com](mailto:qubit.lanka.it@gmail.com)
+          files: dist-apk/*.apk

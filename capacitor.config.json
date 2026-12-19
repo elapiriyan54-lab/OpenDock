@@ -1,0 +1,22 @@
+{
+  "appId": "com.qubits.opendock",
+  "appName": "OpenDock",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#0B0D12"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "backgroundColor": "#0B0D12",
+      "launchAutoHide": true,
+      "showSpinner": false
+    }
+  }
+}
