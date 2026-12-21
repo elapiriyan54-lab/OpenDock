@@ -5,7 +5,13 @@ import kotlinx.coroutines.flow.Flow
 class StudySiteRepository(private val dao: StudySiteDao) {
     val allSites: Flow<List<StudySiteEntity>> = dao.observeAll()
 
-    suspend fun addSite(name: String, url: String, logoBase64: String?): Long {
+    suspend fun addSite(
+        name: String,
+        url: String,
+        logoBase64: String?,
+        autoFillEnabled: Boolean = false,
+        autoFillAutoSubmit: Boolean = false
+    ): Long {
         val now = System.currentTimeMillis()
         return dao.insert(
             StudySiteEntity(
@@ -13,6 +19,8 @@ class StudySiteRepository(private val dao: StudySiteDao) {
                 url = url.trim(),
                 logoBase64 = logoBase64,
                 isPinned = false,
+                autoFillEnabled = autoFillEnabled,
+                autoFillAutoSubmit = autoFillAutoSubmit,
                 createdAt = now,
                 updatedAt = now,
                 lastOpenedAt = 0L
@@ -24,12 +32,21 @@ class StudySiteRepository(private val dao: StudySiteDao) {
         return dao.insert(site)
     }
 
-    suspend fun updateSite(existing: StudySiteEntity, name: String, url: String, logoBase64: String?) {
+    suspend fun updateSite(
+        existing: StudySiteEntity,
+        name: String,
+        url: String,
+        logoBase64: String?,
+        autoFillEnabled: Boolean = existing.autoFillEnabled,
+        autoFillAutoSubmit: Boolean = existing.autoFillAutoSubmit
+    ) {
         dao.update(
             existing.copy(
                 name = name.trim(),
                 url = url.trim(),
                 logoBase64 = logoBase64,
+                autoFillEnabled = autoFillEnabled,
+                autoFillAutoSubmit = autoFillAutoSubmit,
                 updatedAt = System.currentTimeMillis()
             )
         )

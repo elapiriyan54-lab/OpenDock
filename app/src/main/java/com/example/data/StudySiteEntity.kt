@@ -10,6 +10,9 @@ data class StudySiteEntity(
     val url: String,
     val logoBase64: String? = null,
     val isPinned: Boolean = false,
+    // Metadata flags ONLY — actual credentials live strictly in Android Keystore encrypted storage.
+    val autoFillEnabled: Boolean = false,
+    val autoFillAutoSubmit: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val lastOpenedAt: Long = 0L

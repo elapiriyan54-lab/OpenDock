@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -17,6 +20,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,8 +41,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PublicOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -55,30 +63,42 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.data.SiteCredentials
 import com.example.data.StudySiteEntity
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricIndigo
+import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.ObsidianSurfaceHigh
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateBorderSubtle
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarmGold
+import com.example.ui.theme.WarmGoldBorder
+import com.example.util.AutoFillHelper
+import com.example.util.AutoFillStatus
+import com.example.util.InputSanitizer
 import com.example.util.UrlValidator
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun InAppBrowserOverlay(
     site: StudySiteEntity,
+    credentialsProvider: (StudySiteEntity, String) -> SiteCredentials?,
     onClose: () -> Unit,
     onNoBrowser: () -> Unit,
     modifier: Modifier = Modifier
@@ -89,7 +109,10 @@ fun InAppBrowserOverlay(
     var loadProgress by remember(site.id) { mutableIntStateOf(0) }
     var isLoading by remember(site.id) { mutableStateOf(true) }
     var hasLoadError by remember(site.id) { mutableStateOf(false) }
+    var autoFillBannerStatus by remember(site.id) { mutableStateOf<AutoFillStatus?>(null) }
 
+    // Track already-injected URLs so we never loop auto-submit on failed logins.
+    val injectedUrls = remember(site.id) { mutableSetOf<String>() }
     val webViewRef = remember(site.id) { mutableStateOf<WebView?>(null) }
 
     val openExternally: () -> Unit = {
@@ -119,6 +142,7 @@ fun InAppBrowserOverlay(
 
     DisposableEffect(site.id) {
         onDispose {
+            runCatching { CookieManager.getInstance().flush() }
             webViewRef.value?.let { wv ->
                 wv.stopLoading()
                 wv.loadUrl("about:blank")
@@ -192,6 +216,8 @@ fun InAppBrowserOverlay(
                     IconButton(
                         onClick = {
                             hasLoadError = false
+                            autoFillBannerStatus = null
+                            injectedUrls.clear()
                             webViewRef.value?.reload()
                         },
                         modifier = Modifier.testTag("viewer_reload_button")
@@ -247,6 +273,9 @@ fun InAppBrowserOverlay(
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         setBackgroundColor(android.graphics.Color.parseColor("#0B0D12"))
+                        val cookieManager = CookieManager.getInstance()
+                        cookieManager.setAcceptCookie(true)
+                        cookieManager.setAcceptThirdPartyCookies(this, false)
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
@@ -256,6 +285,8 @@ fun InAppBrowserOverlay(
                             allowFileAccessFromFileURLs = false
                             @Suppress("DEPRECATION")
                             allowUniversalAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            saveFormData = false
                             javaScriptCanOpenWindowsAutomatically = false
                             setSupportMultipleWindows(false)
                             loadWithOverviewMode = true
@@ -263,7 +294,7 @@ fun InAppBrowserOverlay(
                             builtInZoomControls = true
                             displayZoomControls = false
                             setSupportZoom(true)
-                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             cacheMode = WebSettings.LOAD_DEFAULT
                         }
 
@@ -275,7 +306,10 @@ fun InAppBrowserOverlay(
 
                             override fun onReceivedTitle(view: WebView?, title: String?) {
                                 if (!title.isNullOrBlank() && title != "about:blank") {
-                                    pageTitle = title.take(120)
+                                    val safeTitle = InputSanitizer.sanitizeName(title)
+                                    if (safeTitle.isNotEmpty()) {
+                                        pageTitle = safeTitle
+                                    }
                                 }
                             }
                         }
@@ -319,9 +353,54 @@ fun InAppBrowserOverlay(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isLoading = false
                                 loadProgress = 100
-                                if (UrlValidator.isSafeHttpUrl(url)) {
-                                    currentUrl = url!!
+                                if (url == null || !UrlValidator.isSafeHttpUrl(url)) return
+                                currentUrl = url
+
+                                if (hasLoadError) return
+                                // Strictly guard Auto-Fill injection:
+                                // 1. Enabled on this website
+                                // 2. Exact scheme + host + port origin match (never third-party redirects)
+                                // 3. Only attempt once per page URL to prevent submit loops
+                                if (!site.autoFillEnabled) return
+                                if (!AutoFillHelper.isExactSameOrigin(site.url, url)) return
+
+                                val normalizedKey = url.substringBefore('#')
+                                if (!injectedUrls.add(normalizedKey)) return
+
+                                val creds = credentialsProvider(site, url) ?: return
+                                val expectedOrigin = AutoFillHelper.extractOrigin(site.url) ?: return
+                                val script = AutoFillHelper.buildAutoFillScript(
+                                    expectedOrigin = expectedOrigin,
+                                    username = creds.username,
+                                    password = creds.password,
+                                    autoSubmit = site.autoFillAutoSubmit
+                                )
+
+                                view?.evaluateJavascript(script) { rawResult ->
+                                    val status = AutoFillHelper.parseResult(rawResult)
+                                    when (status) {
+                                        AutoFillStatus.FILLED,
+                                        AutoFillStatus.FILLED_SUBMITTED,
+                                        AutoFillStatus.FILLED_CAPTCHA_DETECTED,
+                                        AutoFillStatus.ERROR -> {
+                                            autoFillBannerStatus = status
+                                        }
+                                        // Silent when simply browsing an already-logged-in page with no password field.
+                                        AutoFillStatus.NO_PASSWORD_FIELD,
+                                        AutoFillStatus.ORIGIN_MISMATCH -> Unit
+                                    }
                                 }
+                            }
+
+                            override fun onReceivedSslError(
+                                view: WebView?,
+                                handler: SslErrorHandler?,
+                                error: SslError?
+                            ) {
+                                // Never bypass TLS certificate errors; cancel and surface external browser fallback.
+                                handler?.cancel()
+                                hasLoadError = true
+                                isLoading = false
                             }
 
                             override fun onReceivedError(
@@ -356,6 +435,98 @@ fun InAppBrowserOverlay(
                 },
                 update = { _ -> }
             )
+
+            // Guarded Auto-Fill Status & One-Tap External Browser Fallback Banner
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !hasLoadError && autoFillBannerStatus != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
+            ) {
+                val status = autoFillBannerStatus
+                if (status != null) {
+                    val isWarning = status == AutoFillStatus.FILLED_CAPTCHA_DETECTED ||
+                        status == AutoFillStatus.ERROR
+                    val messageRes = when (status) {
+                        AutoFillStatus.FILLED -> R.string.autofill_status_filled
+                        AutoFillStatus.FILLED_SUBMITTED -> R.string.autofill_status_submitted
+                        AutoFillStatus.FILLED_CAPTCHA_DETECTED -> R.string.autofill_status_captcha
+                        else -> R.string.autofill_status_fallback
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("autofill_status_banner"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = ObsidianSurfaceElevated.copy(alpha = 0.96f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isWarning) WarmGoldBorder.copy(alpha = 0.7f) else SlateBorder
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isWarning) Icons.Rounded.WarningAmber else Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = if (isWarning) WarmGold else EmeraldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(messageRes),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isWarning) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = ObsidianSurfaceHigh,
+                                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(onClick = openExternally)
+                                        .testTag("autofill_fallback_external_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.autofill_open_browser_short),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = CyanAccent,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { autoFillBannerStatus = null },
+                                modifier = Modifier.testTag("autofill_banner_dismiss")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.cd_close_modal),
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = hasLoadError,
@@ -432,6 +603,8 @@ fun InAppBrowserOverlay(
                                 onClick = {
                                     hasLoadError = false
                                     isLoading = true
+                                    autoFillBannerStatus = null
+                                    injectedUrls.clear()
                                     webViewRef.value?.loadUrl(currentUrl.ifBlank { site.url })
                                 },
                                 shape = RoundedCornerShape(50),

@@ -150,6 +150,12 @@ fun StudyHubScreen(
                         duration = SnackbarDuration.Short
                     )
                 }
+                HubSnackbarEvent.VaultError -> {
+                    snackbarHostState.showSnackbar(
+                        message = context.getString(R.string.autofill_status_error_vault),
+                        duration = SnackbarDuration.Short
+                    )
+                }
             }
         }
     }
@@ -296,6 +302,10 @@ fun StudyHubScreen(
                 state = uiState.modalState,
                 onNameChange = viewModel::onModalNameChange,
                 onUrlChange = viewModel::onModalUrlChange,
+                onAutoFillToggle = viewModel::onAutoFillToggle,
+                onAutoFillAutoSubmitToggle = viewModel::onAutoFillAutoSubmitToggle,
+                onAutoFillUsernameChange = viewModel::onAutoFillUsernameChange,
+                onAutoFillPasswordChange = viewModel::onAutoFillPasswordChange,
                 onImageProcessingStarted = viewModel::onImageProcessingStarted,
                 onImageEncoded = viewModel::onImageEncoded,
                 onRemoveLogo = viewModel::removeModalLogo,
@@ -386,6 +396,7 @@ fun StudyHubScreen(
             if (activeSite != null) {
                 InAppBrowserOverlay(
                     site = activeSite,
+                    credentialsProvider = viewModel::getCredentialsForBrowser,
                     onClose = viewModel::closeWebsite,
                     onNoBrowser = viewModel::notifyNoBrowser
                 )
@@ -458,6 +469,7 @@ private fun PortalHeader(
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
+                    .widthIn(max = 112.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onUserNameClick)
                     .padding(horizontal = 6.dp, vertical = 6.dp)

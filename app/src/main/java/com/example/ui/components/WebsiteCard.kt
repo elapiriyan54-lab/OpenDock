@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -120,6 +121,14 @@ fun WebsitePortalCard(
                             imageVector = Icons.Rounded.PushPin,
                             contentDescription = null,
                             tint = WarmGold,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    if (site.autoFillEnabled) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = stringResource(R.string.cd_autofill_enabled),
+                            tint = WarmGold.copy(alpha = 0.85f),
                             modifier = Modifier.size(13.dp)
                         )
                     }

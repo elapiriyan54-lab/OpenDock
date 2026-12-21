@@ -136,15 +136,23 @@ object ImageBase64Util {
             }
             quality -= 15
         }
-        return "data:image/jpeg;base64," +
+        val finalCandidate = "data:image/jpeg;base64," +
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        if (finalCandidate.length > MAX_OUTPUT_BASE64_CHARS) {
+            error("Compressed logo exceeds storage limit")
+        }
+        return finalCandidate
     }
+
+    private val BASE64_PAYLOAD_REGEX = Regex("^[A-Za-z0-9+/=\\s]+$")
 
     fun isSafeBase64Image(base64Data: String?): Boolean {
         if (base64Data.isNullOrBlank()) return false
         if (base64Data.length > MAX_OUTPUT_BASE64_CHARS * 2) return false
         val lower = base64Data.lowercase()
-        return ALLOWED_BASE64_PREFIXES.any { lower.startsWith(it) }
+        if (ALLOWED_BASE64_PREFIXES.none { lower.startsWith(it) }) return false
+        val payload = base64Data.substringAfter("base64,", missingDelimiterValue = "")
+        return payload.isNotEmpty() && BASE64_PAYLOAD_REGEX.matches(payload)
     }
 
     fun decodeBase64Bitmap(base64Data: String?): Bitmap? {
@@ -260,7 +268,11 @@ object UrlValidator {
                 return UrlError.INVALID
             }
             val host = uri.host
-            if (host.isNullOrBlank()) {
+            val hasValidDots = host != null &&
+                !host.startsWith('.') &&
+                !host.endsWith('.') &&
+                !host.contains("..")
+            if (host.isNullOrBlank() || !hasValidDots) {
                 UrlError.INVALID
             } else if (host.equals("localhost", ignoreCase = true) || host.contains('.')) {
                 null

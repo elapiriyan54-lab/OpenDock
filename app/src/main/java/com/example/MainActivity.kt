@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.data.SecureCredentialStore
 import com.example.data.StudyHubDatabase
 import com.example.data.StudySiteRepository
 import com.example.data.UserPreferences
@@ -17,9 +18,11 @@ class MainActivity : ComponentActivity() {
     private val viewModel: StudyHubViewModel by viewModels {
         val database = StudyHubDatabase.getInstance(applicationContext)
         val userPrefs = UserPreferences(applicationContext)
+        val credentialVault = SecureCredentialStore(applicationContext)
         StudyHubViewModelFactory(
             repository = StudySiteRepository(database.studySiteDao()),
-            userPreferences = userPrefs
+            userPreferences = userPrefs,
+            credentialVault = credentialVault
         )
     }
 

@@ -3,9 +3,12 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.CredentialVaultBridge
+import com.example.data.SiteCredentials
 import com.example.data.StudySiteEntity
 import com.example.data.StudySiteRepository
 import com.example.data.UserPreferences
+import com.example.util.AutoFillHelper
 import com.example.util.ImageBase64Util
 import com.example.util.InputSanitizer
 import com.example.util.UrlValidator
@@ -43,11 +46,17 @@ data class AddEditModalState(
     val name: String = "",
     val url: String = "",
     val logoBase64: String? = null,
+    val autoFillEnabled: Boolean = false,
+    val autoFillAutoSubmit: Boolean = false,
+    val autoFillUsername: String = "",
+    val autoFillPassword: String = "",
+    val hasExistingCredentials: Boolean = false,
     val isProcessingImage: Boolean = false,
     val isSaving: Boolean = false,
     val nameError: Boolean = false,
     val urlError: UrlValidator.UrlError? = null,
-    val imageError: Boolean = false
+    val imageError: Boolean = false,
+    val vaultError: Boolean = false
 )
 
 sealed interface HubSnackbarEvent {
@@ -56,6 +65,7 @@ sealed interface HubSnackbarEvent {
     data class Deleted(val site: StudySiteEntity) : HubSnackbarEvent
     data object NoBrowser : HubSnackbarEvent
     data object NoApp : HubSnackbarEvent
+    data object VaultError : HubSnackbarEvent
 }
 
 data class StudyHubUiState(
@@ -74,6 +84,7 @@ data class StudyHubUiState(
 class StudyHubViewModel(
     private val repository: StudySiteRepository,
     private val userPreferences: UserPreferences,
+    private val credentialVault: CredentialVaultBridge,
     filterDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
@@ -88,7 +99,7 @@ class StudyHubViewModel(
     private val _events = MutableSharedFlow<HubSnackbarEvent>(extraBufferCapacity = 4)
     val events: SharedFlow<HubSnackbarEvent> = _events.asSharedFlow()
 
-    // Filter off the main thread so 100+ (even 500+) sites filter instantaneously with zero lag.
+    // Filter off the main thread so 100+ sites filter instantaneously with zero lag.
     private val filteredSitesFlow = combine(
         repository.allSites,
         searchQuery
@@ -167,16 +178,29 @@ class StudyHubViewModel(
     }
 
     fun openEditModal(site: StudySiteEntity) {
+        val hasVaultEntry = site.autoFillEnabled && credentialVault.hasCredentials(site.id)
+        // Load username for convenience only on exact same origin; never pre-fill plaintext password into UI state.
+        val existingCreds = if (hasVaultEntry) {
+            credentialVault.getCredentialsForUrl(site.id, site.url)
+        } else {
+            null
+        }
         modalState.value = AddEditModalState(
             isVisible = true,
             editingSite = site,
             name = site.name,
             url = site.url,
-            logoBase64 = site.logoBase64
+            logoBase64 = site.logoBase64,
+            autoFillEnabled = site.autoFillEnabled,
+            autoFillAutoSubmit = site.autoFillAutoSubmit,
+            autoFillUsername = existingCreds?.username.orEmpty(),
+            autoFillPassword = "",
+            hasExistingCredentials = existingCreds != null
         )
     }
 
     fun dismissModal() {
+        // Clear any typed password from memory immediately on close.
         modalState.value = AddEditModalState(isVisible = false)
     }
 
@@ -186,6 +210,28 @@ class StudyHubViewModel(
 
     fun onModalUrlChange(url: String) {
         modalState.update { it.copy(url = url, urlError = null) }
+    }
+
+    fun onAutoFillToggle(enabled: Boolean) {
+        modalState.update {
+            it.copy(
+                autoFillEnabled = enabled,
+                autoFillAutoSubmit = if (enabled) it.autoFillAutoSubmit else false,
+                vaultError = false
+            )
+        }
+    }
+
+    fun onAutoFillAutoSubmitToggle(enabled: Boolean) {
+        modalState.update { it.copy(autoFillAutoSubmit = enabled) }
+    }
+
+    fun onAutoFillUsernameChange(username: String) {
+        modalState.update { it.copy(autoFillUsername = username, vaultError = false) }
+    }
+
+    fun onAutoFillPasswordChange(password: String) {
+        modalState.update { it.copy(autoFillPassword = password, vaultError = false) }
     }
 
     fun onImageProcessingStarted() {
@@ -248,27 +294,127 @@ class StudyHubViewModel(
 
         val safeLogo = current.logoBase64?.takeIf { ImageBase64Util.isSafeBase64Image(it) }
         val editing = current.editingSite
-        modalState.update { it.copy(isSaving = true) }
+        val typedUsername = current.autoFillUsername.trim()
+        val typedPassword = current.autoFillPassword
+        val wantAutoFill = current.autoFillEnabled
+        val wantAutoSubmit = wantAutoFill && current.autoFillAutoSubmit
+
+        modalState.update { it.copy(isSaving = true, vaultError = false) }
 
         viewModelScope.launch {
+            var effectiveAutoFill = wantAutoFill
+            var effectiveAutoSubmit = wantAutoSubmit
+            var vaultFailed = false
+
             if (editing == null) {
-                repository.addSite(
+                val newId = repository.addSite(
                     name = sanitizedName,
                     url = trimmedUrl,
-                    logoBase64 = safeLogo
+                    logoBase64 = safeLogo,
+                    autoFillEnabled = false,
+                    autoFillAutoSubmit = false
                 )
+                if (wantAutoFill && (typedUsername.isNotEmpty() || typedPassword.isNotEmpty())) {
+                    val savedOk = credentialVault.saveCredentials(
+                        siteId = newId,
+                        savedUrl = trimmedUrl,
+                        username = typedUsername,
+                        password = typedPassword
+                    )
+                    if (savedOk) {
+                        repository.updateSite(
+                            existing = StudySiteEntity(
+                                id = newId,
+                                name = sanitizedName,
+                                url = trimmedUrl,
+                                logoBase64 = safeLogo
+                            ),
+                            name = sanitizedName,
+                            url = trimmedUrl,
+                            logoBase64 = safeLogo,
+                            autoFillEnabled = true,
+                            autoFillAutoSubmit = wantAutoSubmit
+                        )
+                    } else {
+                        vaultFailed = true
+                    }
+                }
                 _events.tryEmit(HubSnackbarEvent.Saved(sanitizedName))
             } else {
+                if (!wantAutoFill) {
+                    credentialVault.deleteCredentials(editing.id)
+                    effectiveAutoFill = false
+                    effectiveAutoSubmit = false
+                } else if (typedPassword.isNotEmpty()) {
+                    val savedOk = credentialVault.saveCredentials(
+                        siteId = editing.id,
+                        savedUrl = trimmedUrl,
+                        username = typedUsername,
+                        password = typedPassword
+                    )
+                    if (!savedOk) {
+                        vaultFailed = true
+                        effectiveAutoFill = editing.autoFillEnabled
+                        effectiveAutoSubmit = editing.autoFillAutoSubmit
+                    }
+                } else if (current.hasExistingCredentials) {
+                    val sameOrigin = AutoFillHelper.isExactSameOrigin(editing.url, trimmedUrl)
+                    if (!sameOrigin) {
+                        // Never silently carry an old host's password over to a different origin.
+                        credentialVault.deleteCredentials(editing.id)
+                        effectiveAutoFill = false
+                        effectiveAutoSubmit = false
+                    } else {
+                        // User kept existing password on the exact same origin; re-encrypt only if username changed.
+                        val existingCreds = credentialVault.getCredentialsForUrl(editing.id, editing.url)
+                        if (existingCreds != null) {
+                            if (existingCreds.username != typedUsername) {
+                                val savedOk = credentialVault.saveCredentials(
+                                    siteId = editing.id,
+                                    savedUrl = trimmedUrl,
+                                    username = typedUsername,
+                                    password = existingCreds.password
+                                )
+                                if (!savedOk) vaultFailed = true
+                            }
+                        } else {
+                            effectiveAutoFill = false
+                            effectiveAutoSubmit = false
+                        }
+                    }
+                } else if (typedUsername.isNotEmpty()) {
+                    // Username-only optional entry.
+                    val savedOk = credentialVault.saveCredentials(
+                        siteId = editing.id,
+                        savedUrl = trimmedUrl,
+                        username = typedUsername,
+                        password = ""
+                    )
+                    if (!savedOk) vaultFailed = true
+                }
+
                 repository.updateSite(
                     existing = editing,
                     name = sanitizedName,
                     url = trimmedUrl,
-                    logoBase64 = safeLogo
+                    logoBase64 = safeLogo,
+                    autoFillEnabled = effectiveAutoFill,
+                    autoFillAutoSubmit = effectiveAutoSubmit
                 )
                 _events.tryEmit(HubSnackbarEvent.Updated(sanitizedName))
             }
+
+            if (vaultFailed) {
+                _events.tryEmit(HubSnackbarEvent.VaultError)
+            }
+            // Clear password fields from state immediately after saving.
             modalState.value = AddEditModalState(isVisible = false)
         }
+    }
+
+    fun getCredentialsForBrowser(site: StudySiteEntity, currentUrl: String): SiteCredentials? {
+        if (!site.autoFillEnabled) return null
+        return credentialVault.getCredentialsForUrl(site.id, currentUrl)
     }
 
     fun addStarterSite(starter: StarterSite) {
@@ -291,9 +437,15 @@ class StudyHubViewModel(
     fun confirmDelete() {
         val site = pendingDeleteSite.value ?: return
         pendingDeleteSite.value = null
+        // Wipe encrypted credentials immediately on site deletion; Undo restores bookmark only.
+        credentialVault.deleteCredentials(site.id)
         viewModelScope.launch {
             repository.deleteSite(site)
-            _events.tryEmit(HubSnackbarEvent.Deleted(site))
+            _events.tryEmit(
+                HubSnackbarEvent.Deleted(
+                    site.copy(autoFillEnabled = false, autoFillAutoSubmit = false)
+                )
+            )
         }
     }
 
@@ -337,12 +489,13 @@ class StudyHubViewModel(
 
 class StudyHubViewModelFactory(
     private val repository: StudySiteRepository,
-    private val userPreferences: UserPreferences
+    private val userPreferences: UserPreferences,
+    private val credentialVault: CredentialVaultBridge
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(StudyHubViewModel::class.java)) {
-            return StudyHubViewModel(repository, userPreferences) as T
+            return StudyHubViewModel(repository, userPreferences, credentialVault) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

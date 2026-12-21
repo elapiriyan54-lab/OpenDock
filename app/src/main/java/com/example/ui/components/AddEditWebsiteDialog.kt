@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,12 +28,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,12 +48,18 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +75,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -71,12 +88,17 @@ import com.example.ui.theme.DashedBorderColor
 import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.ObsidianInput
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.ObsidianSurfaceHigh
 import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateBorderSubtle
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarmGold
+import com.example.ui.theme.WarmGoldBorder
+import com.example.ui.theme.WarmGoldSurface
 import com.example.util.ImageBase64Util
 import com.example.util.UrlValidator
 import kotlinx.coroutines.launch
@@ -87,6 +109,10 @@ fun AddEditWebsiteBottomSheet(
     state: AddEditModalState,
     onNameChange: (String) -> Unit,
     onUrlChange: (String) -> Unit,
+    onAutoFillToggle: (Boolean) -> Unit,
+    onAutoFillAutoSubmitToggle: (Boolean) -> Unit,
+    onAutoFillUsernameChange: (String) -> Unit,
+    onAutoFillPasswordChange: (String) -> Unit,
     onImageProcessingStarted: () -> Unit,
     onImageEncoded: (Result<String>) -> Unit,
     onRemoveLogo: () -> Unit,
@@ -96,6 +122,7 @@ fun AddEditWebsiteBottomSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var passwordVisible by remember(state.editingSite?.id) { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -196,7 +223,7 @@ fun AddEditWebsiteBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             // Name Field
             Text(
@@ -311,7 +338,8 @@ fun AddEditWebsiteBottomSheet(
                                 fontSize = 14.5.sp
                             ),
                             color = TextPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         if (state.imageError) {
@@ -384,7 +412,7 @@ fun AddEditWebsiteBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Website URL Field
             Text(
@@ -425,13 +453,300 @@ fun AddEditWebsiteBottomSheet(
                 colors = fieldColors,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Done
+                    imeAction = if (state.autoFillEnabled) ImeAction.Next else ImeAction.Done
                 ),
-                keyboardActions = KeyboardActions(onDone = { onSave() }),
+                keyboardActions = KeyboardActions(
+                    onDone = { if (!state.autoFillEnabled) onSave() }
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("website_url_input")
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Optional Per-Website Auto-Fill Credentials (Encrypted via Android Keystore)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (state.autoFillEnabled) {
+                        WarmGoldBorder.copy(alpha = 0.65f)
+                    } else {
+                        SlateBorder
+                    }
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(38.dp),
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (state.autoFillEnabled) WarmGoldSurface else ObsidianSurfaceHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                if (state.autoFillEnabled) WarmGoldBorder.copy(alpha = 0.6f) else SlateBorder
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = if (state.autoFillEnabled) WarmGold else TextSecondary,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.autofill_toggle_label),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.5.sp
+                                ),
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.autofill_toggle_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+
+                        Switch(
+                            checked = state.autoFillEnabled,
+                            onCheckedChange = onAutoFillToggle,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = ElectricIndigo,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianSurfaceHigh,
+                                uncheckedBorderColor = SlateBorder
+                            ),
+                            modifier = Modifier.testTag("autofill_enable_switch")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = state.autoFillEnabled) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Security warning card
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = WarmGoldSurface.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, WarmGoldBorder.copy(alpha = 0.5f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = WarmGold,
+                                        modifier = Modifier
+                                            .padding(top = 1.dp)
+                                            .size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.autofill_warning_text),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp
+                                        ),
+                                        color = WarmGold.copy(alpha = 0.92f)
+                                    )
+                                }
+                            }
+
+                            if (state.hasExistingCredentials) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.autofill_saved_badge),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EmeraldAccent
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Username / Email
+                            Text(
+                                text = stringResource(R.string.autofill_username_label),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedTextField(
+                                value = state.autoFillUsername,
+                                onValueChange = onAutoFillUsernameChange,
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.autofill_username_placeholder),
+                                        color = TextMuted
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Person,
+                                        contentDescription = null,
+                                        tint = TextSecondary
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("autofill_username_input")
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Password
+                            Text(
+                                text = stringResource(R.string.autofill_password_label),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedTextField(
+                                value = state.autoFillPassword,
+                                onValueChange = onAutoFillPasswordChange,
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(
+                                            if (state.hasExistingCredentials) {
+                                                R.string.autofill_password_keep_hint
+                                            } else {
+                                                R.string.autofill_password_placeholder
+                                            }
+                                        ),
+                                        color = TextMuted
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = TextSecondary
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.testTag("autofill_password_visibility_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) {
+                                                Icons.Outlined.VisibilityOff
+                                            } else {
+                                                Icons.Outlined.Visibility
+                                            },
+                                            contentDescription = stringResource(
+                                                if (passwordVisible) {
+                                                    R.string.autofill_hide_password
+                                                } else {
+                                                    R.string.autofill_show_password
+                                                }
+                                            ),
+                                            tint = TextSecondary
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (passwordVisible) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = fieldColors,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { onSave() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("autofill_password_input")
+                            )
+
+                            HorizontalDivider(
+                                color = SlateBorderSubtle,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+
+                            // Optional Auto-Submit toggle (off by default, skipped when CAPTCHA/OTP present)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.autofill_auto_submit_label),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp
+                                        ),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.autofill_auto_submit_subtitle),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                        color = TextSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Switch(
+                                    checked = state.autoFillAutoSubmit,
+                                    onCheckedChange = onAutoFillAutoSubmitToggle,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = ElectricIndigo,
+                                        uncheckedThumbColor = TextSecondary,
+                                        uncheckedTrackColor = ObsidianSurfaceHigh,
+                                        uncheckedBorderColor = SlateBorder
+                                    ),
+                                    modifier = Modifier.testTag("autofill_autosubmit_switch")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(22.dp))
 

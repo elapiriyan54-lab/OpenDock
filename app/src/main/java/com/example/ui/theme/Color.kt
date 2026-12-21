@@ -34,8 +34,8 @@ val CoralErrorContainer = Color(0xFF421724)
 
 // Text Colors
 val TextPrimary = Color(0xFFF3F5FA)
-val TextSecondary = Color(0xFF8F99B0)
-val TextMuted = Color(0xFF64708A)
+val TextSecondary = Color(0xFF94A0B8)
+val TextMuted = Color(0xFF808CA6)
 val OnAccent = Color(0xFFFFFFFF)
 val OnGold = Color(0xFF261C0A)
 val OnCoral = Color(0xFF360814)

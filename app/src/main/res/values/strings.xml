@@ -94,4 +94,28 @@
     <string name="about_display_name_label">Display Name</string>
     <string name="about_display_name_unset">Tap to set your name</string>
     <string name="about_copyright">© 2026 Qubits. All rights reserved.</string>
+
+    <!-- Auto-Fill Credentials (Android Keystore Vault) -->
+    <string name="autofill_section_title">Auto-Fill Credentials</string>
+    <string name="autofill_toggle_label">Enable Auto-Fill</string>
+    <string name="autofill_toggle_subtitle">Android WebView only • Off by default</string>
+    <string name="autofill_warning_text">Credentials are encrypted on-device with Android Keystore and injected only on this exact website host. Sites using CAPTCHA, OTP/2FA, or SSO may not support auto-fill.</string>
+    <string name="autofill_saved_badge">Encrypted credentials saved on device</string>
+    <string name="autofill_username_label">Username / Email</string>
+    <string name="autofill_username_placeholder">Enter username or email</string>
+    <string name="autofill_password_label">Password</string>
+    <string name="autofill_password_placeholder">Enter password</string>
+    <string name="autofill_password_keep_hint">Leave blank to keep saved password</string>
+    <string name="autofill_auto_submit_label">Auto-submit login form</string>
+    <string name="autofill_auto_submit_subtitle">Skipped automatically if CAPTCHA or OTP is detected</string>
+    <string name="autofill_show_password">Show password</string>
+    <string name="autofill_hide_password">Hide password</string>
+    <string name="autofill_status_filled">Credentials auto-filled securely on this host.</string>
+    <string name="autofill_status_submitted">Credentials filled and form submitted.</string>
+    <string name="autofill_status_captcha">Filled — complete CAPTCHA/OTP manually.</string>
+    <string name="autofill_status_fallback">Auto-fill couldn\'t complete here. Try external browser autofill.</string>
+    <string name="autofill_status_error_vault">Could not save encrypted credentials on this device.</string>
+    <string name="autofill_open_browser_short">External Browser</string>
+    <string name="autofill_badge_short">Auto-Fill</string>
+    <string name="cd_autofill_enabled">Auto-Fill enabled</string>
 </resources>
